@@ -15,6 +15,7 @@ import pulsectl
 from PyQt6.QtCore import QRectF
 
 import evdev
+from gpiozero import Button
 from kivy.app import App
 from kivy.clock import Clock
 from kivy.uix.label import Label
@@ -24,6 +25,8 @@ from PyQt6.QtGui import QKeyEvent
 from PyQt6.QtWidgets import QApplication
 
 from pynvml import *
+
+from PyQt6.QtCore import QObject, pyqtSignal
 
 from PyQt6.QtWidgets import QApplication, QWidget, QInputDialog
 from PyQt6.QtCore import Qt, QTimer, QRect
@@ -112,6 +115,23 @@ class QuestWebServer(QThread):
 
 
 
+# Bridge class to safely pass gpiozero events to Qt
+class GpioBridge(QObject):
+    # Define signal to carry a string (use pyqtSignal(int) for pin numbers)
+    button_pressed = pyqtSignal(str)
+
+    def __init__(self, button_map):
+        super().__init__()
+        self.buttons = []  # Keep references so garbage collection doesn't delete them
+
+        for pin, action_name in button_map.items():
+            btn = Button(pin, bounce_time=0.05)
+            
+            # Use 'name=action_name' inside lambda so each button captures its own value
+            btn.when_pressed = lambda name=action_name: self.button_pressed.emit(name)
+            
+            self.buttons.append(btn)
+
 
 
 class hud(QWidget):
@@ -122,6 +142,24 @@ class hud(QWidget):
 
     def __init__(self):
         super().__init__()
+
+        """# Initialize the GPIO bridge (e.g., GPIO 17) and connect signals
+        self.button_right = GpioBridge(pin=17)
+        self.button_right.pressed_signal.connect(self.on_button_press)
+        self.button_right.released_signal.connect(self.on_button_release)"""
+
+        #Map GPIO pins to custom string names
+        controls = {
+            17: "right",
+            27: "left",
+        }
+
+        self.gpio_bridge = GpioBridge(controls)
+        self.gpio_bridge.button_pressed.connect(self.gpio_input)
+
+
+
+
 
         self.web_thread = QuestWebServer()
         self.web_thread.quest_received.connect(self.add_quest_data)
@@ -1563,6 +1601,21 @@ class hud(QWidget):
             self.target_rotation = 0
             
 """
+
+
+    def gpio_input(self, action):
+        print(f"GPIO action received: {action}")
+        if action == "right":
+            self.trigger_key_press(Qt.Key.Key_Right)
+        elif action == "left":
+            self.trigger_key_press(Qt.Key.Key_Left)
+        elif action == "down":
+            self.trigger_key_press(Qt.Key.Key_Down)
+        elif action == "up":
+            self.trigger_key_press(Qt.Key.Key_Up)
+
+        elif action == "mode":
+            self.trigger_key_press(Qt.Key.Key_M)
 
 
     #Creates a real QKeyEvent and sends it straight into your keyPressEvent(self, event)
