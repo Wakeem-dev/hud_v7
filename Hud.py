@@ -152,6 +152,8 @@ class hud(QWidget):
         controls = {
             17: "right",
             27: "left",
+            23: "up",
+            22: "down"
         }
 
         self.gpio_bridge = GpioBridge(controls)
