@@ -35,6 +35,85 @@ from PyQt6.QtGui import (
 )
 
 
+
+from flask import Flask, request, render_template_string
+from pynvml import *
+from PyQt6.QtCore import QThread, pyqtSignal
+from flask import Flask, request, render_template_string
+
+HTML_FORM = """
+<!DOCTYPE html>
+<html>
+<head>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>HUD Quest Creator</title>
+    <style>
+        body { font-family: sans-serif; padding: 20px; background: #121212; color: #eee; max-width: 500px; margin: auto; }
+        input, textarea, select, button { width: 100%; padding: 12px; margin: 8px 0 16px 0; font-size: 16px; box-sizing: border-box; background: #1e1e1e; color: #fff; border: 1px solid #333; border-radius: 6px; }
+        button { background: #0078d7; border: none; font-weight: bold; cursor: pointer; }
+        .msg { color: #4caf50; font-weight: bold; }
+    </style>
+</head>
+<body>
+    <h2>Create HUD Quest</h2>
+    <form method="POST">
+        <label>Quest Title:</label>
+        <input type="text" name="title" required placeholder="e.g., Finish Physics Homework">
+
+        <label>Quest Type:</label>
+        <select name="quest_type">
+            <option value="Main Quest">Main Quest</option>
+            <option value="Side Quest">Side Quest</option>
+        </select>
+
+        <label>Objectives (one per line or comma-separated):</label>
+        <textarea name="objectives" rows="4" placeholder="Read chapter 4&#10;Complete practice problems"></textarea>
+
+        <button type="submit">Add Quest to Pi</button>
+    </form>
+    {% if added %}<p class="msg">Added "{{ added }}"!</p>{% endif %}
+</body>
+</html>
+"""
+
+class QuestWebServer(QThread):
+    # Must match the 3 arguments expected by add_quest_data
+    quest_received = pyqtSignal(str, list, str)
+
+    def run(self):
+        app = Flask(__name__)
+
+        @app.route("/", methods=["GET", "POST"])
+        def index():
+            added = None
+            if request.method == "POST":
+                print("DEBUG POST DATA:", dict(request.form))  # Shows exact form keys in terminal
+                title = (request.form.get("title") or request.form.get("name") or "").strip() or "New quest"
+                quest_type = request.form.get("quest_type", "Main Quest")
+                raw_obj = request.form.get("objectives", "")
+
+                objectives = [
+                    item.strip()
+                    for line in raw_obj.splitlines()
+                    for item in line.split(",")
+                    if item.strip()
+                ]
+                if not objectives:
+                    objectives = ["Complete the quest"]
+
+                print(f"DEBUG EMITTING: {title} | {objectives} | {quest_type}")
+                self.quest_received.emit(title, objectives, quest_type)
+                added = title
+
+            return render_template_string(HTML_FORM, added=added)
+
+        app.run(host="0.0.0.0", port=5000, debug=False, use_reloader=False)
+
+
+
+
+
+
 class hud(QWidget):
     #Signal that passes a Qt.Key value to the main GUI thread
     fake_key_signal = pyqtSignal(object)
@@ -43,6 +122,10 @@ class hud(QWidget):
 
     def __init__(self):
         super().__init__()
+
+        self.web_thread = QuestWebServer()
+        self.web_thread.quest_received.connect(self.add_quest_data)
+        self.web_thread.start()
 
         #  Ceate a thread safety stop event flag
         self.stop_event = threading.Event()
@@ -1797,6 +1880,27 @@ class hud(QWidget):
         self.refresh_quest_menus()
         self.save_quests()
         print(f"Quest created: {title} as {quest_type}")
+
+
+    def add_quest_data(self, title, objectives, quest_type):
+        self.quests[title] = objectives
+        self.current_quest_view = title
+        self.active_quest = title
+
+        if quest_type == "Main Quest":
+            if title not in self.main_quests:
+                self.main_quests.append(title)
+            self.main_quest = title
+        else:
+            if title not in self.side_quests:
+                self.side_quests.append(title)
+            self.side_quest = title
+
+        self.refresh_quest_menus()
+        self.save_quests()
+        print(f"Quest created: {title} as {quest_type}")
+
+    
 
     def carousel_busy(self):
         return abs(
