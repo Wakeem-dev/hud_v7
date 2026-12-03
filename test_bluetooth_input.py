@@ -4,13 +4,13 @@ from kivy.app import App
 from kivy.clock import Clock
 from kivy.uix.label import Label
 
-class test(App):
+class bluetooth_input(App):
     def build(self):
         # Start the background listener for your JLab headphones
-        threading.Thread(target=self.listen_jlab, daemon=True).start()
+        threading.Thread(target=self.listen_bluetooth, daemon=True).start()
         return Label(text="JLab Go Sport+ Ready")
 
-    def listen_jlab(self):
+    def listen_bluetooth(self):
         devices = [evdev.InputDevice(path) for path in evdev.list_devices()]
         jlab_dev = None
 
@@ -59,4 +59,4 @@ class test(App):
         print("Triggered: Volume Down")
 
 if __name__ == '__main__':
-    test().run()
+    bluetooth_input().run()

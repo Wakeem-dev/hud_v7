@@ -3,14 +3,25 @@ import os
 import sys
 import math
 import time
+import atexit
+import subprocess
 import psutil
 from brain_1 import process_command
 from datetime import datetime
 import threading
 import clr
+import pulsectl
 #import libre_hardware_monitor_test  #commented out cuz it dont work on linux laptop and i dont need it for now
 from PyQt6.QtCore import QRectF
 
+import evdev
+from kivy.app import App
+from kivy.clock import Clock
+from kivy.uix.label import Label
+
+from PyQt6.QtCore import Qt, QEvent, pyqtSignal
+from PyQt6.QtGui import QKeyEvent
+from PyQt6.QtWidgets import QApplication
 
 from pynvml import *
 
@@ -25,12 +36,19 @@ from PyQt6.QtGui import (
 
 
 class hud(QWidget):
+    #Signal that passes a Qt.Key value to the main GUI thread
+    fake_key_signal = pyqtSignal(object)
+
+    TARGET_VOL_PCT = 50
 
     def __init__(self):
         super().__init__()
 
         #  Ceate a thread safety stop event flag
         self.stop_event = threading.Event()
+
+        self.is_minimized = False
+
         self.cpu_temp = 0.0
 
         """# Start the background thread once pasing the stop event
@@ -108,6 +126,7 @@ class hud(QWidget):
         self.menus = {
 
             "MAIN": [
+                "QUICK_COMMANDS",
                 "LIGHTS",
                 "SETTINGS",
                 "QUESTS",
@@ -166,7 +185,15 @@ class hud(QWidget):
                 "SET_SIDE_QUEST",
                 "CREATE_QUEST",
                 "DELETE_QUEST"
-            ]
+            ],
+        
+            "QUICK_COMMANDS": [
+                "TOGGLE_LIGHTS",
+                "SWITCH_MODES",
+                "TOGGLE_OBJECTIVE"
+
+
+            ],
         }
 
         self.quests_file = os.path.join(
@@ -202,7 +229,7 @@ class hud(QWidget):
         except:
             print("NVML unavailable")
 
-        self.setWindowTitle("Sage")
+        self.setWindowTitle("joe")
 
         self.setGeometry(
             100,
@@ -229,6 +256,16 @@ class hud(QWidget):
 
         #this is so that it starts on the second mode
         self.next_super_cool_totally_awsome_perchance_mode()
+
+        # Connect the signal to the helper that fires keyPressEvent
+        self.fake_key_signal.connect(self.trigger_key_press)
+
+        # Extra input threads
+        self.keepalive_process = self.start_silent_keepalive()
+        self.bt_thread = threading.Thread(target=self.listen_bluetooth, daemon=True)
+        self.volume_thread = threading.Thread(target=self.listen_volume_changes, daemon=True)
+        self.bt_thread.start()
+        self.volume_thread.start()
 
     def animate(self):
 
@@ -642,6 +679,18 @@ class hud(QWidget):
                 65,
                 clock
             )
+
+        #centered clock
+        """if self.should_show_clock:
+            clock = datetime.now().strftime(
+                "%I:%M:%S %p"
+            )
+
+            painter.drawText(
+                self.width() - 1080,
+                65,
+                clock
+            )    """
 
         # ==================
         # CORNERS
@@ -1137,7 +1186,8 @@ class hud(QWidget):
 
 
 
-    def next_super_cool_totally_awsome_perchance_mode(self):
+    def next_super_cool_totally_awsome_perchance_mode(self, set_mode="hi"):
+            
             self.modes = [
                 "default_mode",
                 "idk_wat_2_call_it_mode",
@@ -1147,21 +1197,34 @@ class hud(QWidget):
             self.mode_code = [
                 "self.should_show_grid = True;  self.should_show_scan_lines = True;self.should_show_rings = True;self.should_show_orbiting_dots = True;self.should_show_title = False;self.should_show_clock = True;self.should_show_corners = True; self.should_show_quest = True; self.should_show_menu = True; self.show_hide('show_all')",
     
-                "self.should_show_grid = False;  self.should_show_scan_lines = False;self.should_show_rings = True;self.should_show_orbiting_dots = True;self.should_show_title = False;self.should_show_clock = True;self.should_show_corners = False; self.should_show_quest = True; self.should_show_menu = True; self.show_hide('show_all')",
+                "self.should_show_grid = False;  self.should_show_scan_lines = False;self.should_show_rings = True;self.should_show_orbiting_dots = True;self.should_show_title = False;self.should_show_clock = True;self.should_show_corners = False; self.should_show_quest = True; self.should_show_menu = True; self.show_hide('hide_all')",
 
-                "self.should_show_grid = False;  self.should_show_scan_lines = False;self.should_show_rings = False;self.should_show_orbiting_dots = False;self.should_show_title = False;self.should_show_clock = True;self.should_show_corners = False; self.should_show_quest = False; self.should_show_menu = True; self.show_hide('hide_all')"  
+                "self.should_show_grid = False;  self.should_show_scan_lines = False;self.should_show_rings = False;self.should_show_orbiting_dots = False;self.should_show_title = False;self.should_show_clock = True;self.should_show_corners = False; self.should_show_quest = False; self.should_show_menu = True; self.show_hide('hide_all')"
+                
+                  
             ]
+
+            
+
+            if set_mode == "hi": 
+                self.current_index = self.modes.index(self.current_mode)
+                self.next_mode_index = self.current_index + 1 if self.current_index + 1 < len(self.modes) else 0
+                self.current_mode = self.modes[self.next_mode_index]
+                self.current_index = self.next_mode_index
+                exec(self.mode_code[self.current_index])
+
+            elif set_mode == "nothing":
+                self.current_mode = "nothing"
+                self.current_index = 3
+                exec("self.should_show_grid = False;  self.should_show_scan_lines = False;self.should_show_rings = False;self.should_show_orbiting_dots = False;self.should_show_title = False;self.should_show_clock = True;self.should_show_corners = False; self.should_show_quest = False; self.should_show_menu = False; self.show_hide('hide_all')")
+
+            elif set_mode in self.modes:
+                self.current_index = self.modes.index(set_mode)
+                self.current_mode = set_mode
+                exec(self.mode_code[self.current_index])
     
-    
-            self.current_index = self.modes.index(self.current_mode)
-    
-            self.next_mode_index = self.current_index + 1 if self.current_index + 1 < len(self.modes) else 0
-    
-            self.current_mode = self.modes[self.next_mode_index]
-            self.current_index = self.next_mode_index
-    
-            exec(self.mode_code[self.current_index])
-            print(self.current_mode, self.current_index)
+            
+            #print(self.current_mode, self.current_index)
     
 
         
@@ -1418,7 +1481,153 @@ class hud(QWidget):
             
 """
 
+
+    #Creates a real QKeyEvent and sends it straight into your keyPressEvent(self, event)
+    def trigger_key_press(self, qt_key):
+        press_event = QKeyEvent(QEvent.Type.KeyPress, qt_key, Qt.KeyboardModifier.NoModifier)
+        QApplication.postEvent(self, press_event)
+
+    def start_silent_keepalive(self):
+        try:
+            proc = subprocess.Popen(
+                ["pw-play", "--rate=8000", "--channels=1", "--format=s16", "/dev/zero"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL
+            )
+            atexit.register(proc.terminate)
+            return proc
+        except FileNotFoundError:
+            print("pw-play not found; audio keep-alive was not started.")
+            return None
+
+    def listen_bluetooth(self):
+        devices = [evdev.InputDevice(path) for path in evdev.list_devices()]
+        jlab_dev = None
+
+        for dev in devices:
+            if "jlab" in dev.name.lower() or "avrcp" in dev.name.lower():
+                jlab_dev = dev
+                print(f"Connected to: {dev.name} ({dev.path})")
+                break
+
+        if not jlab_dev:
+            print("JLab AVRCP device not found. Connected devices:", [d.name for d in devices])
+            return
+
+        try:
+            jlab_dev.grab()
+        except OSError as error:
+            print(f"Could not exclusively grab {jlab_dev.path}: {error}")
+
         
+        try:
+            for event in jlab_dev.read_loop():
+                if self.stop_event.is_set():
+                    break
+
+                if event.type == evdev.ecodes.EV_KEY and event.value == 1:
+                    code = event.code
+                    print(f"JLab button event: {evdev.ecodes.KEY.get(code, code)}")
+
+                    if code == evdev.ecodes.KEY_NEXTSONG:
+                        self.fake_key_signal.emit(Qt.Key.Key_Up)
+                    elif code in (evdev.ecodes.KEY_PLAYPAUSE, evdev.ecodes.KEY_PLAYCD, evdev.ecodes.KEY_PAUSECD):
+                        self.fake_key_signal.emit(Qt.Key.Key_Down)
+
+                    elif code == evdev.ecodes.KEY_PREVIOUSSONG:
+                        if not self.is_minimized:
+                            self.save_mode = self.current_mode
+                            self.next_super_cool_totally_awsome_perchance_mode("nothing")
+                            self.is_minimized = True  # Set the minimized state when switching to "nothing" mode
+
+                        else:
+                            self.current_mode = self.save_mode
+                            self.next_super_cool_totally_awsome_perchance_mode(self.current_mode)
+                            self.is_minimized = False  # Reset the minimized state after restoring the previous mode
+
+
+                            
+                        """#start thread for function
+                        hi = threading.Thread(target=process_command, args=("lights_off",self), daemon=True)
+                        hi.start()"""
+                        #self.fake_key_signal.emit(Qt.Key.Key_Left)
+        finally:
+            try:
+                jlab_dev.ungrab()
+                print("Released JLab input grab.")
+            except OSError:
+                pass
+
+    def listen_volume_changes(self):
+        try:
+            with pulsectl.Pulse("hud-volume-listener") as pulse:
+                server_info = pulse.server_info()
+                sink = pulse.get_sink_by_name(server_info.default_sink_name)
+                original_vol = pulse.volume_get_all_chans(sink)
+                pulse.volume_set_all_chans(sink, self.TARGET_VOL_PCT / 100.0)
+
+                def restore_volume():
+                    try:
+                        current_sink = pulse.get_sink_by_name(
+                            pulse.server_info().default_sink_name
+                        )
+                        pulse.volume_set_all_chans(current_sink, original_vol)
+                    except Exception as error:
+                        print(f"Could not restore volume: {error}")
+
+                atexit.register(restore_volume)
+
+                def on_sink_event(event):
+                    if event.facility == pulsectl.PulseEventFacilityEnum.sink:
+                        raise pulsectl.PulseLoopStop
+
+                print(
+                    f"Monitoring exclusive volume taps on: "
+                    f"{sink.description} (pinned at {self.TARGET_VOL_PCT}%)"
+                )
+
+                while not self.stop_event.is_set():
+                    pulse.event_mask_set("sink")
+                    pulse.event_callback_set(on_sink_event)
+                    pulse.event_listen()
+
+                    if self.stop_event.is_set():
+                        break
+
+                    current_sink = pulse.get_sink_by_name(
+                        pulse.server_info().default_sink_name
+                    )
+                    new_vol = round(
+                        pulse.volume_get_all_chans(current_sink) * 100
+                    )
+
+                    if new_vol == self.TARGET_VOL_PCT:
+                        continue
+
+                    if new_vol > self.TARGET_VOL_PCT:
+                        self.fake_key_signal.emit(Qt.Key.Key_Right)
+                    elif new_vol < self.TARGET_VOL_PCT:
+                        #self.fake_key_signal.emit(Qt.Key.Key_Left)
+                        self.menu_history.append(self.current_menu)
+                        self.current_menu = "QUICK_COMMANDS"
+                        self.selected = 0
+            
+                        # Reset carousel position
+                        self.menu_rotation = 0
+                        self.target_rotation = 0
+
+                    pulse.volume_set_all_chans(
+                        current_sink,
+                        self.TARGET_VOL_PCT / 100.0
+                    )
+
+                restore_volume()
+        except Exception as error:
+            print(f"PulseAudio volume listener stopped: {error}")
+        
+
+
+
 
     def load_quests(self):
         '''
@@ -1619,6 +1828,8 @@ class hud(QWidget):
 
 
         return
+
+
 
 
 

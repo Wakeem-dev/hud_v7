@@ -49,7 +49,7 @@ def process_command(command, hud_instance):
     # ==================
 
     if command == "switch_modes":
-        hud_instance.next_super_cool_totally_awsome_mode()
+        hud_instance.next_super_cool_totally_awsome_perchance_mode()
         return
 
 
